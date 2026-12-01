@@ -28,6 +28,7 @@ export const DeploymentConfig = z.object({
     service: z.object({
       scope: z.literal('user'), unit: z.string().regex(/^[a-zA-Z0-9_-]+\.service$/),
       systemctl: absolute,
+      busctl: absolute.default('/usr/bin/busctl'),
     }).strict(),
   }).strict(),
   limits: z.object({

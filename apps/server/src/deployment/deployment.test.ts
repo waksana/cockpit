@@ -20,7 +20,7 @@ import { DeploymentRunner } from './runner.ts';
 import { createDeploymentService } from './service.ts';
 import { installRuntime, verifyRuntime } from './runtime-package.ts';
 import { installLocalModule, readModuleSettings, selectModule } from '../module-install.ts';
-import { snapshotData } from './data.ts';
+import { snapshotData, verifyModuleData } from './data.ts';
 import { command, SystemdHost, type HostManager, type ServiceState } from './systemd.ts';
 import { removeFixture } from '../test-support/module-fixture.ts';
 import { fixtureGithub } from '../test-support/deployment-github.ts';
@@ -312,6 +312,26 @@ test('an already loaded target is accepted without another shutdown, migration o
   assert.equal(await realpath(f.config.host.currentLink), before);
   assert.equal(result.events.some(event => event.phase === 'migrating'), false);
 });
+
+for (const state of ['wrong', 'missing', 'correct'] as const) {
+  test(`no-change schema-target runs still verify explicit file results (${state})`, async t => {
+    const f = await fixture(t, { unchanged: true, migration: 'replace-file' });
+    const data = join(f.config.host.home, 'modules/data/fixture-module');
+    const path = join(data, 'attachment.txt');
+    if (state === 'missing') await rm(path);
+    if (state === 'correct') await writeFile(path, 'Reviewed migrated file');
+    const check = verifyModuleData(data, f.plan.modules['fixture-module']!, { databases: {}, files: [] });
+    if (state === 'correct') await check;
+    else await assert.rejects(check);
+    await f.service.app.inject({ method: 'POST', url: '/runs', headers: authorization, payload: f.input });
+    await f.service.active;
+    const result = await f.store.read(f.input.requestId);
+    assert.equal(result.state, state === 'correct' ? 'succeeded' : 'failed', JSON.stringify(result));
+    assert.equal(result.changed, false);
+    assert.equal(f.manager.stops, 0, 'a target-file mismatch does not authorize repeating a migration or stopping the host');
+    assert.equal(result.events.some(event => event.phase === 'migrating'), false);
+  });
+}
 
 test('a cancellation accepted during the durable stopping transition prevents the host stop', async t => {
   const f = await fixture(t);
@@ -645,11 +665,12 @@ test('release/source and runtime identity checks are independent of HTTP health'
   await assert.rejects(verifyRuntime(installed, pin, trusted), /pinned archive manifest/);
 });
 
-for (const failStart of [false, true]) {
-  test(`real isolated user unit guards startup and restart policy (new host fails=${failStart})`, {
+for (const scenario of ['success', 'startup-failure', 'late-condition-reset', 'guard-parent-sync-failure']) {
+  test(`real isolated user unit guards startup and restart policy (${scenario})`, {
     skip: process.env.COCKPIT_DEPLOYMENT_SYSTEMD_TEST !== '1',
     timeout: 60000,
   }, async t => {
+    const failStart = scenario === 'startup-failure';
     const f = await fixture(t, { failStart });
     await f.service.app.close();
     await f.manager.dispose();
@@ -686,6 +707,10 @@ TimeoutStopSec=infinity
 MemoryMax=512M
 MemorySwapMax=0
 `, { flag: 'wx', mode: 0o600 });
+    if (scenario === 'late-condition-reset') {
+      await mkdir(join(unitRoot, `${unit}.d`));
+      await writeFile(join(unitRoot, `${unit}.d/zzzzz-local.conf`), '[Unit]\nConditionPathExists=\n', { mode: 0o600 });
+    }
     t.diagnostic(`Owned isolated unit: ${unit}`);
     await systemctl(['daemon-reload']);
     await systemctl(['start', unit]);
@@ -705,8 +730,28 @@ MemorySwapMax=0
       await save(...args);
       if (args[1] === 'backing-up') { reached(); await gate; }
     });
+    const originalOpen = fs.open;
+    const ioMock = scenario === 'guard-parent-sync-failure' ? t.mock.method(fs, 'open', async (...args: Parameters<typeof originalOpen>) => {
+      const handle = await originalOpen(...args);
+      if (String(args[0]) === unitRoot) t.mock.method(handle, 'sync', async () => { throw new Error('Synthetic guard parent fsync failure'); });
+      return handle;
+    }) : undefined;
+    if (ioMock) syncBuiltinESMExports();
+    const restoreIO = () => { ioMock?.mock.restore(); syncBuiltinESMExports(); };
+    f.cleanup.unshift(async () => restoreIO());
     const response = await service.app.inject({ method: 'POST', url: '/runs', headers: authorization, payload: f.input });
     assert.equal(response.statusCode, 202, response.body);
+    if (scenario === 'late-condition-reset' || scenario === 'guard-parent-sync-failure') {
+      await service.active;
+      restoreIO();
+      const result = await f.store.read(f.input.requestId);
+      assert.equal(result.state, 'failed', JSON.stringify(result));
+      assert.match(result.error!, scenario === 'late-condition-reset' ? /effective systemd startup condition/ : /guard parent fsync failure/);
+      assert.equal((await manager.inspect()).pid, oldPid, 'a guard that is not effective and durable cannot stop the old host');
+      assert.equal(result.events.some(event => event.phase === 'backing-up' || event.phase === 'migrating'), false);
+      assert.equal(await realpath(config.host.currentLink), f.oldRoot);
+      return;
+    }
     await Promise.race([paused, service.active!.then(async () => {
       throw new Error(`Deployment ended before the offline checkpoint: ${JSON.stringify(await f.store.read(f.input.requestId))}`);
     })]);

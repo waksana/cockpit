@@ -71,6 +71,21 @@ export class SystemdHost implements HostManager {
     }));
   }
 
+  private async effectiveConditions(): Promise<Array<[string, boolean, boolean, string, number]>> {
+    const bus = (args: string[]) => command(this.config.host.service.busctl, ['--user', '--json=short', ...args], this.config.limits.requestMs);
+    const location = z.object({ type: z.literal('o'), data: z.tuple([z.string().startsWith('/org/freedesktop/systemd1/unit/')]) })
+      .parse(JSON.parse(await bus([
+        'call', 'org.freedesktop.systemd1', '/org/freedesktop/systemd1',
+        'org.freedesktop.systemd1.Manager', 'GetUnit', 's', this.config.host.service.unit,
+      ])));
+    return z.object({
+      type: z.literal('a(sbbsi)'),
+      data: z.array(z.tuple([z.string(), z.boolean(), z.boolean(), z.string(), z.number().int()])),
+    }).parse(JSON.parse(await bus([
+      'get-property', 'org.freedesktop.systemd1', location.data[0], 'org.freedesktop.systemd1.Unit', 'Conditions',
+    ]))).data;
+  }
+
   private validate(data: Record<string, string>): ServiceState {
     restart.parse(data.Restart);
     if (data.KillMode !== 'mixed' || data.KillSignal !== '15'
@@ -117,6 +132,10 @@ export class SystemdHost implements HostManager {
       || JSON.stringify(await this.sources(properties, record.guard)) !== JSON.stringify(record.sources)) {
       throw new Error('The guarded unit or its source files changed; explicit recovery is required');
     }
+    if (!(await this.effectiveConditions()).some(([kind, trigger, negate, path]) =>
+      kind === 'ConditionPathExists' && !trigger && negate && path === record.block)) {
+      throw new Error('The effective systemd startup condition does not contain this deployment block; a later drop-in may have reset it');
+    }
     return record;
   }
 
@@ -124,6 +143,7 @@ export class SystemdHost implements HostManager {
     id.parse(runId);
     const properties = await this.properties();
     this.validate(properties);
+    await this.effectiveConditions();
     const fragment = properties.FragmentPath!;
     const info = await lstat(fragment);
     if (!info.isFile() || info.uid !== process.getuid?.() || /[\s%\\'"]/.test(this.blockPath)) {
@@ -131,6 +151,8 @@ export class SystemdHost implements HostManager {
     }
     const dropIns = join(dirname(fragment), `${this.config.host.service.unit}.d`);
     await directory(dropIns, true);
+    // The new .d entry itself must survive, not just the guard file inside it.
+    await syncModuleDirectory(dirname(dropIns));
     const guard = join(dropIns, 'zzzz-cockpit-deployment.conf');
     for (const path of [guard, this.recordPath, this.blockPath]) {
       try { await lstat(path); throw new Error('An existing deployment guard must be inspected, not overwritten'); }

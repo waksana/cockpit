@@ -82,7 +82,8 @@ host unit. Replace the example paths and choose a free deployment port:
     "service": {
       "scope": "user",
       "unit": "cockpit.service",
-      "systemctl": "/usr/bin/systemctl"
+      "systemctl": "/usr/bin/systemctl",
+      "busctl": "/usr/bin/busctl"
     }
   }
 }
@@ -92,7 +93,8 @@ host unit. Replace the example paths and choose a free deployment port:
 The four data/installation/state/plans roots must be distinct and non-nested.
 `currentLink` must be a direct symlink in `installRoot`. Roots and unit files
 cannot be symlink aliases; service paths cannot contain whitespace or systemd
-specifiers. Keep the token file mode 0600 and state/plans directories mode 0700.
+specifiers. The user manager's standard `systemctl` and JSON-capable `busctl`
+must be available. Keep the token file mode 0600 and state/plans directories mode 0700.
 The token must be 32–256 URL-safe characters; generate it locally and never paste
 it into chat, commit it, or put it in command-line arguments.
 
@@ -254,6 +256,11 @@ startup with `ConditionPathExists` and temporarily sets `Restart=no`. It then
 uses `systemctl --user stop --no-block`: `KillMode=mixed` sends SIGTERM to the
 host main process, whose existing graceful-exit handler drains protected work.
 There is no timeout that forces that host to exit.
+
+Before stopping, the guard directory's parent entry is synced and the effective
+manager `Conditions` are read through D-Bus, not inferred from the file name or
+the text of a drop-in. A later drop-in that clears the condition, or a failed
+durability barrier, prevents shutdown and requires explicit inspection.
 
 After actual exit and acquisition of the host lifetime lease, the controller
 takes the **final** configuration/role/module-data baseline, including legitimate

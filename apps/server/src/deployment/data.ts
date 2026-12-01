@@ -120,12 +120,12 @@ export async function verifyModuleData(source: string, module: ModulePlan, snaps
       || await fileHash(path) !== (changed.get(file.path)?.toSha256 ?? file.sha256)) {
       throw new Error(`Module file was not preserved: ${file.path}`);
     }
-    for (const file of changed.values()) {
-      const path = join(source, file.path);
-      const stat = await lstat(path);
-      if (!stat.isFile() || stat.nlink !== 1 || await fileHash(path) !== file.toSha256) {
-        throw new Error(`Ordinary-file migration result differs from the reviewed digest: ${file.path}`);
-      }
+  }
+  for (const file of changed.values()) {
+    const path = join(source, file.path);
+    const stat = await lstat(path);
+    if (!stat.isFile() || stat.nlink !== 1 || await fileHash(path) !== file.toSha256) {
+      throw new Error(`Ordinary-file migration result differs from the reviewed digest: ${file.path}`);
     }
   }
   for (const spec of module.databases) {
