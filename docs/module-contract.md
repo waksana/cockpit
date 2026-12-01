@@ -125,7 +125,7 @@ Backend packages export `activate(context)` and return `ModuleBackend`:
 | Field | Contract |
 | --- | --- |
 | `context` | `apiVersion: 1`, `serviceReadyVersion: 1`, `moduleId`, `dataRoot`, `apiBase`, read-only `config`, `signal`, `report`, `invalidate`, `publish`, and `host.call`. |
-| `routes` | Validated `method`/`path` plus optional JSON or stream body and `bodyLimit`; handlers receive params/query/headers/body/signal and return status/headers/body or a stream. |
+| `routes` | Validated `method`/`path` plus optional JSON or stream body and `bodyLimit` (up to 2 GiB / 2147483648 bytes for streams; JSON remains limited to 16 MiB); handlers receive params/query/headers/body/signal and return status/headers/body or a stream. |
 | `publicConfig` | Explicit browser-readable config only; the host never exposes all `config` by default. |
 | `events` | Declared native event type filters and read-only handlers. |
 | `controlEvents` | Declared `ServerEvent` type filters for existing native control projections; no extra native reads. |

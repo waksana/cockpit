@@ -290,6 +290,43 @@ test('module routes support streaming GET/HEAD, isolated JSON/octet parsers, err
   assert.deepEqual(unknown.json(), { code: 'MODULE_ERROR', error: 'Module request failed' });
 });
 
+test('stream route declarations accept 2 GiB while oversized streams and JSON declarations remain rejected', async t => {
+  for (const [body, bodyLimit, accepted] of [
+    ['stream', 2147483648, true],
+    ['stream', 2147483649, false],
+    ['json', 16 * 1024 * 1024 + 1, false],
+  ] as const) {
+    await t.test(`${body}: ${bodyLimit}`, async t => {
+      const f = await moduleFixture(t);
+      const backend = `export function activate() { return { routes: [{
+        method: 'POST', path: '/upload', body: ${JSON.stringify(body)}, bodyLimit: ${bodyLimit},
+        handler: async request => {
+          let bytes = 0;
+          for await (const chunk of request.body) bytes += chunk.length;
+          return { body: { bytes } };
+        }
+      }] }; }`;
+      const installed = await installLocalModule(await f.package(moduleEntries('fixture', backend)), { trustLocalCode: true, enable: true });
+      const app = Fastify();
+      t.after(() => app.close());
+      const host = new ModuleHost({ observer: f.observer });
+      await host.register(app);
+      assert.equal(host.bootstrap().modules.length, accepted ? 1 : 0);
+      if (!accepted) {
+        assert.equal(host.bootstrap().errors.length, 1);
+        return;
+      }
+      const response = await app.inject({
+        method: 'POST', url: `${host.bootstrap().modules[0]!.apiBase}/upload`,
+        headers: { 'x-cockpit-module-digest': installed.digest, 'content-type': 'application/octet-stream' },
+        payload: Buffer.from('ok'),
+      });
+      assert.equal(response.statusCode, 200);
+      assert.deepEqual(response.json(), { bytes: 2 });
+    });
+  }
+});
+
 test('stream routes reject unsupported types before parsing and close incomplete uploads', { timeout: 5000 }, async t => {
   const f = await moduleFixture(t);
   const backend = `export function activate() { return { routes: [{

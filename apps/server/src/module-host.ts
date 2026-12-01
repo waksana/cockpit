@@ -20,7 +20,7 @@ const routeSchema = z.object({
   path: z.string().max(1024).refine(path => path === '/' || /^\/(?:[A-Za-z0-9._~-]+|:[A-Za-z][A-Za-z0-9_]*)(?:\/(?:[A-Za-z0-9._~-]+|:[A-Za-z][A-Za-z0-9_]*))*(?:\/\*)?$/.test(path),
     'Module routes must be absolute relative-to-api paths with simple parameters'),
   body: z.enum(['json', 'stream']).optional(),
-  bodyLimit: z.number().int().positive().max(1024 * 1024 * 1024).optional(),
+  bodyLimit: z.number().int().positive().max(2 * 1024 * 1024 * 1024).optional(),
   handler: z.custom<ModuleRoute['handler']>(value => typeof value === 'function'),
 }).strict().refine(route => !route.path.split('/').some(part => part === '.' || part === '..'), 'Dot route segments are forbidden')
   .refine(route => route.body !== 'stream' || !['GET', 'HEAD'].includes(route.method), 'GET/HEAD cannot accept stream bodies')
