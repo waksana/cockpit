@@ -11,7 +11,7 @@ export function UxErrorNotifications({ withinDialog = false }: { withinDialog?: 
       const fallback = buttons[index + 1] ?? buttons[index - 1]
         ?? button.closest('dialog')?.querySelector<HTMLElement>('[data-dialog-focus]')
         ?? document.querySelector<HTMLElement>('.inspector-pane[open] .inspector-surface')
-        ?? document.querySelector<HTMLElement>('.cockpit-shell');
+        ?? document.querySelector<HTMLElement>('.cockpit-shell, .module-page');
       if (fallback) {
         if (!fallback.hasAttribute('tabindex') && fallback.tagName !== 'BUTTON') fallback.tabIndex = -1;
         fallback.focus();

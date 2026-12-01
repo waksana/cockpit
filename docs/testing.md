@@ -143,6 +143,21 @@ baseline for review — compare a PR's artifact with `main`'s. Screenshots are n
 pixel-compared, so fonts or Chromium updates do not fail CI. The job never contacts
 a real service or session; it is not native, iOS or production evidence.
 
+The `module-conversation` scene uses the real module page frame, not a substitute
+full-height wrapper. Its light/dark coverage checks the opaque header and fixed
+top-edge ancestor before interaction, after viewport resizing and transcript
+scrolling, with global notices, and after reload. This checks DOM/CSS geometry,
+not iOS's native scroll-edge compositing.
+
+For an intermittent blurred header on an iOS standalone PWA, record the OS and
+installed host/module versions. Compare native Chat and the module page on cold
+launch and return from the background, before and after scrolling, keyboard
+open/close, attachment picker return, theme changes and rotation. Capture whether
+header text/icons blur as well as the background, and whether the system status
+bar stays sharp. A spontaneous recovery on an unchanged installation is not
+evidence that an undeployed patch worked. Do not add forced scrolling, dummy
+fixed elements or compositing transforms merely to force a repaint.
+
 ## Targeted Web suites
 
 Global/session menus (one Web runner invocation): `src/lib/moduleRuntime.test.ts`,

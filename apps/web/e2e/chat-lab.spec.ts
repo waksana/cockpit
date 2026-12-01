@@ -32,7 +32,8 @@ async function open(page: Page, query: string): Promise<Guard> {
     }
   });
   await page.goto(`/chat-lab.html?${query}`);
-  await expect(page.locator('#root > *').first()).toBeVisible();
+  // Cold Vite transforms can outlive the default assertion timeout.
+  await expect(page.locator('#root > *').first()).toBeVisible({ timeout: 15_000 });
   return guard;
 }
 
@@ -66,6 +67,88 @@ const componentScenes: [scene: string, ready: string][] = [
   ['decision-stack', '.chat-decision-tabs'],
   ['decision-history', '.chat-decision-card[data-state="done"]'],
 ];
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`module page keeps an opaque viewport and fixed header through resizing, scrolling and global notices (${colorScheme})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    const guard = await open(page, 'scene=module-conversation');
+    const frame = page.locator('.module-page');
+    const header = frame.locator('.chat-topbar');
+    const viewport = page.getByLabel('对话消息', { exact: true });
+    const background = colorScheme === 'dark' ? 'rgb(0, 43, 54)' : 'rgb(253, 246, 227)';
+    const expectHeaderSurface = async () => {
+      await expect.poll(() => header.evaluate(element => {
+        const style = getComputedStyle(element);
+        const edgeFrame = document.elementFromPoint(innerWidth / 2, 4)?.closest('.module-page');
+        return {
+          top: element.getBoundingClientRect().top,
+          background: style.backgroundColor, opacity: style.opacity,
+          filter: style.filter, backdropFilter: style.backdropFilter,
+          edgeFrame: edgeFrame ? getComputedStyle(edgeFrame).position : null,
+        };
+      })).toEqual({
+        top: 0, background, opacity: '1', filter: 'none', backdropFilter: 'none', edgeFrame: 'fixed',
+      });
+    };
+    await expect(frame).toBeVisible();
+    // Check the real top-edge surface before any focus, scroll or resize can repaint it.
+    await expectHeaderSurface();
+    // A percentage-height ancestor must not determine the full-page viewport.
+    await page.addStyleTag({ content: '#root { height: 60%; }' });
+    const original = page.viewportSize()!;
+    for (const height of [original.height, original.height - 220]) {
+      await page.setViewportSize({ width: original.width, height });
+      await expect.poll(() => frame.evaluate(element => {
+        const rect = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        return {
+          top: rect.top, left: rect.left, width: rect.width, height: rect.height,
+          position: style.position, background: style.backgroundColor,
+          bodyBackground: getComputedStyle(document.body).backgroundColor,
+        };
+      })).toEqual({
+        top: 0, left: 0, width: original.width, height, position: 'fixed',
+        background, bodyBackground: background,
+      });
+      await viewport.focus();
+      await page.keyboard.press('Home');
+      await expectHeaderSurface();
+      await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+      await expect(page.getByRole('button', { name: '发送', exact: true })).toBeInViewport({ ratio: 1 });
+    }
+    await page.evaluate(async () => {
+      const path = '/src/lib/errorReporter.ts';
+      const { reportUxError } = await import(path) as { reportUxError(message: string): void };
+      reportUxError('Synthetic module viewport notice');
+    });
+    const tray = page.getByRole('complementary', { name: '本地错误通知' });
+    await expect(tray).toBeVisible();
+    await expect.poll(async () => {
+      const frameBox = await frame.boundingBox();
+      const trayBox = await tray.boundingBox();
+      return Math.abs(frameBox!.y + frameBox!.height - trayBox!.y);
+    }).toBeLessThanOrEqual(1);
+    await expect(page.getByRole('button', { name: '发送', exact: true })).toBeInViewport({ ratio: 1 });
+    await expect.poll(async () => {
+      const sendBox = await page.getByRole('button', { name: '发送', exact: true }).boundingBox();
+      const trayBox = await tray.boundingBox();
+      return sendBox!.y + sendBox!.height - trayBox!.y;
+    }).toBeLessThanOrEqual(1);
+    await expectHeaderSurface();
+    await page.getByRole('button', { name: '关闭错误通知' }).focus();
+    await page.keyboard.press('Escape');
+    await expect(tray).toHaveCount(0);
+    await expect(frame).toBeFocused();
+    await expect.poll(() => frame.evaluate(element => element.getBoundingClientRect().height))
+      .toBe(original.height - 220);
+    await page.reload();
+    await expectHeaderSurface();
+    const expected = 'console error: [cockpit] local error: Synthetic module viewport notice';
+    expect(guard.problems.filter(problem => problem === expected)).toHaveLength(1);
+    guard.problems = guard.problems.filter(problem => problem !== expected);
+    await expectHealthy(page, guard);
+  });
+}
 
 test('public conversation uses Chat layout, preserves reading through topic/prepend updates and follows explicitly', async ({ page }, testInfo) => {
   const guard = await open(page, 'scene=module-conversation');

@@ -1,4 +1,4 @@
-.cockpit-shell {
+.cockpit-shell, .module-page {
   bottom: var(--ux-error-height, 0px);
 }
 
@@ -8,7 +8,7 @@
   display: none;
 }
 
-.cockpit-shell {
+.cockpit-shell, .module-page {
   height: calc(100dvh - var(--ux-error-height, 0px));
 }
 

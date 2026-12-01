@@ -50,9 +50,13 @@ test('page paths are owned by the host and cannot escape either namespace', () =
   }
 });
 
-test('the host bounds the page flex column so module timelines own scrolling instead of growing the root', () => {
+test('module pages share the fixed opaque Chat viewport while retaining their own flex column', () => {
   const css = compile(new URL('../styles/components/shell.scss', import.meta.url).pathname).css;
-  assert.match(css, /\.module-page \{[^}]*display: flex;[^}]*flex-direction: column;[^}]*height: 100%;[^}]*min-height: 0;[^}]*overflow: hidden;/);
+  assert.match(css, /\.cockpit-shell, \.module-page \{[^}]*position: fixed;[^}]*inset: 0;[^}]*display: flex;[^}]*height: 100dvh;[^}]*overflow: hidden;[^}]*background-color: var\(--host-color-surface\);/);
+  assert.match(css, /\.module-page \{[^}]*flex-direction: column;[^}]*min-height: 0;/);
+  const notices = compile(new URL('./UxErrorNotifications.scss', import.meta.url).pathname).css;
+  assert.match(notices, /\.cockpit-shell, \.module-page \{[^}]*bottom: var\(--ux-error-height, 0px\);/);
+  assert.match(notices, /\.cockpit-shell, \.module-page \{[^}]*height: calc\(100dvh - var\(--ux-error-height, 0px\)\);/);
 });
 
 test('module menu navigation uses real App history and releases Chat; globals keep their lifetime', async t => {

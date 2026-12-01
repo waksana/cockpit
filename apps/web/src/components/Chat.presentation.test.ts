@@ -381,7 +381,7 @@ test('the entire input card uses one default-open disclosure row and the questio
 
 test('CSS owns the shell again, with no replacement global JS viewport controller', () => {
   const styles = compile(new URL('../styles/components/shell.scss', import.meta.url).pathname).css;
-  assert.match(styles, /\.cockpit-shell \{[^}]*inset: 0;[^}]*height: 100dvh;/);
+  assert.match(styles, /\.cockpit-shell, \.module-page \{[^}]*inset: 0;[^}]*height: 100dvh;/);
   assert.doesNotMatch(styles, /chat-viewport/);
   for (const file of ['../lib/visualViewport.ts', '../lib/useVisualViewport.ts', '../dev/viewport-fixture.ts']) {
     assert.equal(existsSync(new URL(file, import.meta.url)), false);
